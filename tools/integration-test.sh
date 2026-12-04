@@ -136,6 +136,55 @@ dryrun_case() {
 }
 dryrun_case
 
+# ---- a long-running watcher must not leak file descriptors -----------------
+# fd_steady <name> <pid>: sample the process's open files 1s and 5s in; it
+# must still be alive at the second sample, and must not have grown.
+fd_steady() {
+    local name="$1" pid="$2" early late alive=yes
+    sleep 1
+    early=$(lsof -p "$pid" 2>/dev/null | wc -l | tr -d ' ')
+    sleep 4
+    kill -0 "$pid" 2>/dev/null || alive=no
+    late=$(lsof -p "$pid" 2>/dev/null | wc -l | tr -d ' ')
+    # Dozens of polls between the samples: a leak of even one fd each shows.
+    if [[ $alive == yes && "${early:-0}" -gt 0 && "${late:-0}" -gt 0 \
+          && $((late - early)) -le 5 && $((early - late)) -le 5 ]]; then
+        echo "  ✓ $name holds its fd count steady ($early → $late)"
+        pass=$((pass + 1))
+    else
+        echo "  ✗ $name holds its fd count steady ($early → $late, alive=$alive)"
+        fail=$((fail + 1))
+    fi
+}
+
+# Every poll spawns tmux with two pipes. Leaking them exhausted the process
+# after ~11 minutes, a bogus "pane is gone" reading followed, and the watcher
+# exited while the session stayed up — every later prompt sat unanswered.
+fd_leak_case() {
+    local session="dap-it-$$-$RANDOM" pid
+    tmux new-session -d -s "$session" -x 100 -y 30 "sleep 60"
+    sessions+=("$session")
+    "$BIN" watch "$session" --poll 50 >/dev/null 2>&1 &
+    pid=$!
+    fd_steady "watcher" "$pid"
+    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+}
+fd_leak_case
+
+# `run --no-attach` polls has-session every 0.3 s for as long as the agent
+# lives; a leak there ends the loop, and the loop's exit kills the session.
+run_fd_leak_case() {
+    local session="dap-it-$$-$RANDOM" pid log
+    log="$(mktemp)"
+    sessions+=("$session")
+    "$BIN" run --no-attach --name "$session" --log "$log" sleep 60 >/dev/null 2>&1 &
+    pid=$!
+    fd_steady "run --no-attach" "$pid"
+    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+    rm -f "$log"
+}
+run_fd_leak_case
+
 echo
 echo "passed: $pass   failed: $fail"
 [[ $fail -eq 0 ]]

@@ -110,8 +110,10 @@ enum Runner {
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
         if quiet {
-            p.standardOutput = Pipe()
-            p.standardError = Pipe()
+            // Not a Pipe: nothing reads it, and the detached loop polls this
+            // every 0.3 s — leaked pipes would end that loop, and the session.
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
         }
         do {
             try p.run()

@@ -77,4 +77,23 @@ final class RealCaptureTests: XCTestCase {
             XCTAssertNil(PromptDetector.detect(screen: themePicker, policy: policy))
         }
     }
+
+    /// Claude Code's confirmation when a PreToolUse hook asks — the dashed
+    /// divider and the hook's explanation sit between the command and the menu.
+    static let claudeHookConfirmation = """
+     │ docker create --platform linux/amd64 ubuntu:24.04 sleep 60; docker rm -f $c >/dev/null
+    ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+     │ Hook PreToolUse:Bash requires confirmation for this command:
+     │ [careful] Destructive: Docker force-remove or prune. May delete running containers or cached images. [settings]
+     settings.json to update hooks
+
+     Do you want to proceed?
+     ❯ 1. Yes
+       2. No
+    """
+
+    func testHookConfirmationIsAnsweredWithYesUnderSessionPolicy() throws {
+        let p = try XCTUnwrap(PromptDetector.detect(screen: Self.claudeHookConfirmation, policy: .session))
+        XCTAssertEqual(p.target.label, "Yes")
+    }
 }

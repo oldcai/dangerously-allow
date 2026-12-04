@@ -54,6 +54,16 @@ struct TmuxChannel {
         let out = Pipe(), err = Pipe()
         p.standardOutput = out
         p.standardError = err
+        // A watcher polls for hours, and a Pipe's handles are not reliably
+        // closed when the objects go out of scope in a loop that never drains
+        // an autorelease pool. Leaking them exhausted the process after ~11
+        // minutes, and the failed probes then read as "pane is gone".
+        defer {
+            for handle in [out.fileHandleForReading, out.fileHandleForWriting,
+                           err.fileHandleForReading, err.fileHandleForWriting] {
+                try? handle.close()
+            }
+        }
         do {
             try p.run()
         } catch {
