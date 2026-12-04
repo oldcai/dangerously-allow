@@ -136,6 +136,32 @@ dryrun_case() {
 }
 dryrun_case
 
+# ---- a long-running watcher must not leak file descriptors -----------------
+# Every poll spawns tmux with two pipes. Leaking them exhausted the process
+# after ~11 minutes, a bogus "pane is gone" reading followed, and the watcher
+# exited while the session stayed up — every later prompt sat unanswered.
+fd_leak_case() {
+    local session="dap-it-$$-$RANDOM" pid early late
+    tmux new-session -d -s "$session" -x 100 -y 30 "sleep 60"
+    sessions+=("$session")
+    "$BIN" watch "$session" --poll 50 >/dev/null 2>&1 &
+    pid=$!
+    sleep 1
+    early=$(lsof -p "$pid" 2>/dev/null | wc -l | tr -d ' ')
+    sleep 4
+    late=$(lsof -p "$pid" 2>/dev/null | wc -l | tr -d ' ')
+    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+    # ~80 polls between the samples: a leak of even one fd each shows plainly.
+    if [[ -n "$early" && -n "$late" && "$early" -gt 0 && $((late - early)) -le 5 ]]; then
+        echo "  ✓ watcher holds its fd count steady ($early → $late)"
+        pass=$((pass + 1))
+    else
+        echo "  ✗ watcher holds its fd count steady ($early → $late)"
+        fail=$((fail + 1))
+    fi
+}
+fd_leak_case
+
 echo
 echo "passed: $pass   failed: $fail"
 [[ $fail -eq 0 ]]
